@@ -1,0 +1,44 @@
+name: Validate annotation tumor-type errors
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact PR source commit
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [public-api, enterprise]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.revision }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      - name: Verify source and run isolated HTTP regressions
+        env:
+          EXPECTED_REVISION: ${{ inputs.revision }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+          cat > "$RUNNER_TEMP/maven-settings.xml" <<'XML'
+          <settings><mirrors><mirror><id>github-raw</id><mirrorOf>cancerhotspots-mvn-repo</mirrorOf><url>https://raw.githubusercontent.com/cBioPortal/cancerhotspots/mvn-repo</url></mirror></mirrors><profiles><profile><id>central-first</id><repositories><repository><id>central</id><url>https://repo.maven.apache.org/maven2</url></repository></repositories></profile></profiles><activeProfiles><activeProfile>central-first</activeProfile></activeProfiles></settings>
+          XML
+          mvn -s "$RUNNER_TEMP/maven-settings.xml" -ntp -P"$PROFILE" \
+            -Dtest=TumorTypeValidatorTest -Dsurefire.failIfNoSpecifiedTests=false \
+            -DfailIfNoTests=false test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tumor-type-http-${{ matrix.profile }}
+          path: web/target/surefire-reports/*
